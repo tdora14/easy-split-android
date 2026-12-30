@@ -32,7 +32,7 @@ class _NonObstructiveBannerAdState
   }
 
   void _loadBanner() {
-    if (!_isAndroidRuntime) return;
+    if (!_isAndroidRuntime || !AdService.isInitialized) return;
     final personalized =
         ref.read(easySplitProvider).currentUser?.preferences.personalizedAdsConsent ??
         false;

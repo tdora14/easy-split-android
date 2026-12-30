@@ -12,16 +12,19 @@ class AdService {
       'ca-app-pub-3940256099942544/1033173712';
 
   static bool _initialized = false;
+  static bool get isInitialized => _initialized;
   static DateTime? _lastInterstitialShownAt;
   static const Duration interstitialMinInterval = Duration(minutes: 5);
 
   static Future<void> initialize() async {
     if (_initialized || kIsWeb) return;
     try {
-      await MobileAds.instance.initialize();
+      await MobileAds.instance.initialize().timeout(
+        const Duration(seconds: 5),
+      );
       _initialized = true;
     } catch (_) {
-      // Safe no-op in headless/widget test environments.
+      // Safe no-op when offline, blocked, or running in widget tests.
     }
   }
 

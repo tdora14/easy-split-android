@@ -39,7 +39,9 @@ class LocalEasySplitRepository implements EasySplitRepository {
   Future<void> initialize() async {
     if (persistToPrefs) {
       try {
-        final prefs = await SharedPreferences.getInstance();
+        final prefs = await SharedPreferences.getInstance().timeout(
+          const Duration(seconds: 3),
+        );
         final raw = prefs.getString(_storageKey);
         if (raw != null && raw.isNotEmpty) {
           _hydrate(jsonDecode(raw) as Map<String, dynamic>);

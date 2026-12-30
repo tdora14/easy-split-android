@@ -8,6 +8,7 @@ import 'package:easy_split/core/services/ocr_service.dart';
 import 'package:easy_split/core/services/report_service.dart';
 import 'package:easy_split/core/services/upi_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Automated verification of SRS §11 Test Cases TC-01 through TC-15
 /// and SRS §7 calculation invariants.
@@ -636,5 +637,26 @@ Grand Total ₹420.00
     expect(stored.email, isNull);
     expect(stored.upiId, isNull);
     expect(stored.fullName, 'Deleted User');
+  });
+
+  test('Cold-start SharedPreferences seed, persist, and re-hydrate roundtrip', () async {
+    SharedPreferences.setMockInitialValues({});
+    final persistedRepo = LocalEasySplitRepository(persistToPrefs: true);
+    await persistedRepo.initialize();
+    await persistedRepo.login(
+      identifier: 'aarav@easysplit.demo',
+      passwordOrOtp: '123456',
+    );
+    final firstSnap = await persistedRepo.loadSnapshot();
+    expect(firstSnap.currentUser?.userId, 'user_aarav');
+    expect(firstSnap.groups.length, 3);
+
+    // Simulate cold restart reading back persisted JSON from SharedPreferences
+    final secondRepo = LocalEasySplitRepository(persistToPrefs: true);
+    await secondRepo.initialize();
+    final secondSnap = await secondRepo.loadSnapshot();
+    expect(secondSnap.currentUser?.userId, 'user_aarav');
+    expect(secondSnap.groups.length, 3);
+    expect(secondSnap.expensesByGroup['grp_goa_trip']?.length, 3);
   });
 }

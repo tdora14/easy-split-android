@@ -26,10 +26,8 @@ android {
         release {
             // Signed with debug keys for direct sideload testing; replace with Play Store upload keystore before release.
             signingConfig = signingConfigs.getByName("debug")
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

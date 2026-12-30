@@ -24,7 +24,13 @@ class FirebaseEasySplitRepository implements EasySplitRepository {
   FirebaseAuth get auth => _auth ??= FirebaseAuth.instance;
   FirebaseFirestore get db => _firestore ??= FirebaseFirestore.instance;
 
-  static bool get isFirebaseAvailable => Firebase.apps.isNotEmpty;
+  static bool get isFirebaseAvailable {
+    try {
+      return Firebase.apps.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   String get backendLabel => 'Firebase Cloud Firestore';
