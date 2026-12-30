@@ -1,0 +1,32 @@
+rules_version = '2';
+
+// Easy Split Firebase Storage Rules (SRS §10)
+// Restricts receipt images to authorized group members and profile images to owners.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isActiveGroupMember(groupId) {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/groupMembers/$(groupId + '_' + request.auth.uid))
+        && firestore.get(/databases/(default)/documents/groupMembers/$(groupId + '_' + request.auth.uid)).data.status == 'active';
+    }
+
+    match /receipts/{groupId}/{fileName} {
+      allow read: if isActiveGroupMember(groupId);
+      allow write: if isActiveGroupMember(groupId)
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /avatars/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+  }
+}

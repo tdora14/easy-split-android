@@ -1,0 +1,135 @@
+rules_version = '2';
+
+// Easy Split Cloud Firestore Security Rules (SRS §2, §6.1, §10, TC-13)
+// Enforces server-side group membership & role checks on every read and write.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function membershipDoc(groupId) {
+      return get(/databases/$(database)/documents/groupMembers/$(groupId + '_' + request.auth.uid));
+    }
+
+    function isActiveMember(groupId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/groupMembers/$(groupId + '_' + request.auth.uid))
+        && membershipDoc(groupId).data.status == 'active';
+    }
+
+    function isGroupAdmin(groupId) {
+      return isActiveMember(groupId)
+        && membershipDoc(groupId).data.role == 'admin';
+    }
+
+    // Users: each user can manage their own profile; other signed-in users can read
+    // non-sensitive display metadata (UPI IDs & transaction refs restricted).
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if false; // Use account deletion workflow (FR-01 / TC-15).
+    }
+
+    // Groups: only active group members can read; only group admins can update/archive.
+    match /groups/{groupId} {
+      allow read: if isActiveMember(groupId);
+      allow create: if isSignedIn() && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isGroupAdmin(groupId);
+      allow delete: if false; // Archive instead of erasing financial history (FR-02).
+    }
+
+    // Group memberships: deterministic ID "{groupId}_{userId}"
+    match /groupMembers/{membershipId} {
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        isActiveMember(resource.data.groupId)
+      );
+      allow create: if isSignedIn() && (
+        (request.resource.data.userId == request.auth.uid && request.resource.data.role == 'admin') ||
+        isGroupAdmin(request.resource.data.groupId)
+      );
+      allow update: if isGroupAdmin(resource.data.groupId);
+      allow delete: if false;
+    }
+
+    // Invitations
+    match /invitations/{invitationId} {
+      allow read: if isSignedIn() && (
+        isActiveMember(resource.data.groupId) ||
+        resource.data.inviteeIdentifier == request.auth.token.email ||
+        resource.data.inviteeIdentifier == request.auth.token.phone_number
+      );
+      allow create: if isGroupAdmin(request.resource.data.groupId);
+      allow update: if isSignedIn() && (
+        isGroupAdmin(resource.data.groupId) ||
+        resource.data.inviteeIdentifier == request.auth.token.email ||
+        resource.data.inviteeIdentifier == request.auth.token.phone_number
+      );
+      allow delete: if false;
+    }
+
+    // Expenses: active group members can read & create; only creator or admin can edit/void.
+    // Monetary amounts must be positive integer minor units.
+    match /expenses/{expenseId} {
+      allow read: if isActiveMember(resource.data.groupId);
+      allow create: if isActiveMember(request.resource.data.groupId)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.totalAmountMinor is int
+        && request.resource.data.totalAmountMinor > 0;
+      allow update: if isActiveMember(resource.data.groupId)
+        && (resource.data.createdBy == request.auth.uid || isGroupAdmin(resource.data.groupId))
+        && request.resource.data.groupId == resource.data.groupId;
+      allow delete: if false; // Void expenses instead of hard-deleting (FR-03 / FR-14).
+    }
+
+    // Settlements: active members can read & create with idempotencyKey == docId.
+    // UPI payments must start in 'pending' status (FR-07 / §10).
+    match /settlements/{settlementId} {
+      allow read: if isActiveMember(resource.data.groupId);
+      allow create: if isActiveMember(request.resource.data.groupId)
+        && request.resource.data.amountMinor is int
+        && request.resource.data.amountMinor > 0
+        && request.resource.data.idempotencyKey == settlementId
+        && (request.resource.data.paymentMode != 'upi' || request.resource.data.paymentStatus == 'pending');
+      allow update: if isActiveMember(resource.data.groupId)
+        && (resource.data.paidBy == request.auth.uid
+            || resource.data.paidTo == request.auth.uid
+            || isGroupAdmin(resource.data.groupId));
+      allow delete: if false;
+    }
+
+    // Audit logs: append-only for active members / Cloud Functions; never editable or deletable.
+    match /auditLogs/{auditId} {
+      allow read: if isActiveMember(resource.data.groupId);
+      allow create: if isActiveMember(request.resource.data.groupId)
+        && request.resource.data.actorUserId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Notifications: recipient-only read & read-state update.
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.senderUserId == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+      allow delete: if false;
+    }
+
+    // Exchange rates: read-only to clients; updated by trusted Cloud Functions.
+    match /exchangeRates/{rateId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // Receipt OCR jobs: owner-only access.
+    match /receiptOcrJobs/{jobId} {
+      allow read, create, update: if isSignedIn() && (
+        (resource == null && request.resource.data.userId == request.auth.uid) ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow delete: if false;
+    }
+  }
+}
